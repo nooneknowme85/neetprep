@@ -1,0 +1,10 @@
+downloads/
+__pycache__/
+*.py[cod]
+*.zip
+.env
+
+# Local reference files that contain a pasted session token
+chat_export.txt
+neetprep vercel.pdf
+neetprep.py
