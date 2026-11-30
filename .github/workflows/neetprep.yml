@@ -1,0 +1,127 @@
+name: NeetPrep Question Downloader
+
+on:
+  workflow_dispatch:
+    inputs:
+      subjects:
+        description: "Subjects (space or comma separated: biology physics chemistry)"
+        required: true
+        default: "biology physics chemistry"
+        type: string
+      modes:
+        description: "Modes (space or comma separated: chapter-wise page-wise)"
+        required: true
+        default: "chapter-wise page-wise"
+        type: string
+      units:
+        description: "Optional comma-separated unit or edition filters (e.g. 'human physiology, 11-22')"
+        required: false
+        default: ""
+        type: string
+      chapters:
+        description: "Optional comma-separated chapter filters (e.g. 'locomotion and movement')"
+        required: false
+        default: ""
+        type: string
+      workers:
+        description: "Concurrent requests per chapter/edition"
+        required: true
+        default: "4"
+        type: string
+      delay:
+        description: "Minimum delay in seconds between requests"
+        required: true
+        default: "0.05"
+        type: string
+      release_tag:
+        description: "Optional GitHub Release tag (defaults to neetprep-run-<run_number>)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Check repository secret
+        env:
+          NEETPREP_SESSION_TOKEN: ${{ secrets.NEETPREP_SESSION_TOKEN }}
+        run: |
+          if [ -z "$NEETPREP_SESSION_TOKEN" ]; then
+            echo "::error::Missing NEETPREP_SESSION_TOKEN repository secret."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Run NeetPrep downloader
+        env:
+          NEETPREP_SESSION_TOKEN: ${{ secrets.NEETPREP_SESSION_TOKEN }}
+          INPUT_SUBJECTS: ${{ inputs.subjects }}
+          INPUT_MODES: ${{ inputs.modes }}
+          INPUT_UNITS: ${{ inputs.units }}
+          INPUT_CHAPTERS: ${{ inputs.chapters }}
+          INPUT_WORKERS: ${{ inputs.workers }}
+          INPUT_DELAY: ${{ inputs.delay }}
+        run: |
+          args=(
+            -u neetprep2.py
+            --subjects "$INPUT_SUBJECTS"
+            --modes "$INPUT_MODES"
+            --workers "$INPUT_WORKERS"
+            --delay "$INPUT_DELAY"
+            --out downloads
+            --summary-file downloads/summary.md
+            --overwrite
+          )
+          if [ -n "$INPUT_UNITS" ]; then
+            args+=(--units "$INPUT_UNITS")
+          fi
+          if [ -n "$INPUT_CHAPTERS" ]; then
+            args+=(--chapters "$INPUT_CHAPTERS")
+          fi
+          python "${args[@]}"
+
+      - name: Publish GitHub Release (3 subject ZIPs)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          shopt -s nullglob
+          zips=(downloads/*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then
+            echo "::error::No ZIP files generated in downloads/."
+            exit 1
+          fi
+
+          TAG="${INPUT_RELEASE_TAG:-neetprep-run-${{ github.run_number }}}"
+          TITLE="NeetPrep Questions (#${{ github.run_number }})"
+          NOTES_FILE="downloads/summary.md"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${zips[@]}" --clobber
+            if [ -f "$NOTES_FILE" ]; then
+              gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES_FILE"
+            fi
+          else
+            if [ -f "$NOTES_FILE" ]; then
+              gh release create "$TAG" "${zips[@]}" --title "$TITLE" --notes-file "$NOTES_FILE"
+            else
+              gh release create "$TAG" "${zips[@]}" --title "$TITLE" --generate-notes
+            fi
+          fi
