@@ -73,7 +73,8 @@ def normalize_segments(path_or_url: str) -> List[str]:
     if "://" in raw:
         _, rest = raw.split("://", 1)
         raw = "/" + rest.split("/", 1)[1] if "/" in rest else "/"
-    raw = raw.split("#", 1)[0].split("?", 1)[0]
+    raw = raw.split("#", 1)[0]
+    raw = re.sub(r"\?[A-Za-z0-9_]+=.*$", "", raw)
     raw_path = urllib.parse.unquote(raw)
     return [seg for seg in raw_path.split("/") if seg]
 
